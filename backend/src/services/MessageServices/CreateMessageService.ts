@@ -1,3 +1,4 @@
+import { Op } from "sequelize";
 import { getIO } from "../../libs/socket";
 import Message from "../../models/Message";
 import Ticket from "../../models/Ticket";
@@ -24,7 +25,17 @@ const CreateMessageService = async ({
   messageData,
   companyId
 }: Request): Promise<Message> => {
-  await Message.upsert({ ...messageData, companyId });
+  // O status (ack) só sobe (chamado #106, D1): o eco de uma mensagem enviada
+  // pode ser gravado depois do aviso de entregue/lida e não pode rebaixá-lo.
+  // O upsert grava o resto sem o ack; o ack vai num UPDATE condicional.
+  const { ack, ...fields } = messageData;
+  await Message.upsert({ ...fields, companyId });
+  if (ack) {
+    await Message.update(
+      { ack },
+      { where: { id: messageData.id, ack: { [Op.lt]: ack } } }
+    );
+  }
 
   const message = await Message.findByPk(messageData.id, {
     include: [
