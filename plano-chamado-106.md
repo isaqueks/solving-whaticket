@@ -108,6 +108,45 @@ vem em `message-receipt.update`, que o TalkChat não escuta (fora do escopo).
 Repetir a consulta de 6.1 (parcela de `fromMe` fora de grupo em `ack = 2` com resposta do cliente
 depois) para os dias seguintes ao deploy. As mensagens antigas ficam como estão (D3).
 
+### 6.5 Revisão (29/11/2026)
+
+Revisão independente do código e dos números, no mesmo worktree.
+
+- **Causa.** Conferida no Baileys instalado (`node_modules/baileys`, 7.0.0-rc10; o `package.json`
+  pede rc13): `STATUS_MAP.sender = SERVER_ACK` (`lib/Utils/generics.js:265`) e `handleReceipt`
+  (`lib/Socket/messages-recv.js:1161-1203`) emite `messages.update` com esse 2 para recibos
+  `sender` do próprio aparelho, fora de grupo. Os dados não dizem a ordem em que os avisos
+  chegaram, mas 324 mensagens em 2 com resposta do cliente depois só se explicam por um 2 gravado
+  por último. Números de 6.1 refeitos em produção (só leitura, 14/11 a 28/11): `ack = 2` 636 de
+  3.514 enviadas (18,1%; o autor contou 635 sem as 36 em `ack = 5`), 591 fora de grupo, 458
+  atualizadas mais de 5 s depois, **324** com resposta do cliente. Coluna `ack` em produção é
+  `NOT NULL DEFAULT 0` (0 nulos), então o `WHERE ack < novo` não deixa mensagem de fora.
+- **Código.** Sem defeito no serviço nem no upsert: toda mensagem nasce por `CreateMessageService`
+  (eco, bot, fila, chamada perdida, mensagem de troca de fila), a mensagem nova nasce com 0 e sobe
+  para o valor do eco antes do evento `create`; o evento `update` tem o mesmo formato de antes
+  (mensagem sem includes, sala do ticket) e a tela o trata igual; o mapa em memória é limpo no
+  `finally` de quem gravou; aviso sem status (estrela, edição) e `ERROR` (0) continuam ignorados.
+- **Defeito corrigido: o teste com banco podia rodar em produção.** Ele só exigia `DB_HOST`. O jest
+  só põe `NODE_ENV=test` se a variável estiver vazia; com `NODE_ENV` preenchido (o próprio `.env`
+  traz `development`) o bootstrap lê o `.env`, que aponta para produção, e o teste criaria e
+  apagaria contato e ticket lá. Agora exige `TEST_DB_WRITE=1`, `NODE_ENV=test` e `DB_HOST` local;
+  fora disso é pulado (conferido: com `NODE_ENV=development`, com só `DB_HOST` e com
+  `TEST_DB_WRITE=1` sem `NODE_ENV=test`, os casos saem "skipped"). Comando novo no topo do spec.
+- **Casos novos:** (f) 3 e 4 juntos antes de o eco existir termina em 4 com um `update` só;
+  (g) ordem de produção eco 1, sender 2, 3, 4 e sender 2 atrasado termina em 4 com `update`
+  [2, 3, 4]; (h) mídia enviada com aviso antes do eco e eco sem status continua 3, e eco de mídia
+  com 2 depois do 4 continua 4; (i) aviso de mensagem que nunca é gravada faz 5 buscas, não grava
+  nada, não emite e não prende o mapa. **9 de 9 passaram, 3 vezes seguidas**; com o UPDATE do
+  serviço sem a condição falham (c), (d), (f), (g); com o upsert gravando `ack` falham (b), (h).
+  Suite inteira do backend: 98 passaram, o spec do #106 pulado sem `TEST_DB_WRITE`, e
+  `wbotMessageListener.spec.ts` falha por estar vazio (já era assim em `safe`). `tsc --noEmit`
+  sem erros. Dev limpo depois: 0 mensagens `C106-%`, 0 contatos de ensaio.
+- **Fica para saber no deploy:** (1) aviso de mensagem que não está no banco (recibos de leitura
+  em lote ao reconectar, conversas que o TalkChat não grava) agora faz 5 buscas em 15 s em vez de
+  1 em 2 s; é consulta por chave primária, sem conexão presa durante a espera. (2) Entre o upsert
+  e o UPDATE do `ack` a mensagem nova fica com 0 por milissegundos, sem evento nesse meio. (3)
+  Conferir a versão do Baileys instalada em produção (rc10 aqui, rc13 no `package.json`).
+
 ## 7. Riscos
 
 - Sem WhatsApp conectado no dev, a prova é por teste que chama as funções do listener na ordem do
