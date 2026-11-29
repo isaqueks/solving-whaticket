@@ -49,6 +49,7 @@ import { logger } from "../../utils/logger";
 import VerifyCurrentSchedule from "../CompanyService/VerifyCurrentSchedule";
 import CreateOrUpdateContactService from "../ContactServices/CreateOrUpdateContactService";
 import CreateMessageService from "../MessageServices/CreateMessageService";
+import UpdateMessageAckService from "../MessageServices/UpdateMessageAckService";
 import ShowQueueIntegrationService from "../QueueIntegrationServices/ShowQueueIntegrationService";
 import FindOrCreateATicketTrakingService from "../TicketServices/FindOrCreateATicketTrakingService";
 import FindOrCreateTicketService from "../TicketServices/FindOrCreateTicketService";
@@ -2309,38 +2310,6 @@ const handleMessage = async (
   }
 };
 
-const ackMap = new Map<string, number>();
-const handleMsgAck = async (
-  msg: WAMessage,
-  chat: number
-) => {
-  if (!chat || ackMap.get(msg.key.id) >= chat) {
-    return;
-  }
-  ackMap.set(msg.key.id, chat);
-  await new Promise((r) => setTimeout(r, 2000));
-  const io = getIO();
-
-  try {
-    chat = ackMap.get(msg.key.id)!;
-    const messageToUpdate = await Message.findByPk(msg.key.id);
-
-    if (!messageToUpdate) return;
-    await messageToUpdate.update({ ack: chat });
-    io.to(messageToUpdate.ticketId.toString()).emit(
-      `company-${messageToUpdate.companyId}-appMessage`,
-      {
-        action: "update",
-        message: messageToUpdate,
-      }
-    );
-  } catch (err) {
-    logger.error(`Error handling message ack. Err: ${err}`);
-  } finally {
-    ackMap.delete(msg.key.id);
-  }
-};
-
 const verifyRecentCampaign = async (
   message: proto.IWebMessageInfo,
   companyId: number
@@ -2460,7 +2429,7 @@ const wbotMessageListener = async (wbot: Session, companyId: number): Promise<vo
       messageUpdate.forEach(async (message: WAMessageUpdate) => {
         (wbot as WASocket)!.readMessages([message.key])
 
-        handleMsgAck(message, message.update.status);
+        UpdateMessageAckService(message.key.id, message.update.status);
       });
     });
 
