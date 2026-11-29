@@ -210,4 +210,82 @@ describeDb("UpdateMessageAckService + CreateMessageService (ack só sobe)", () =
     expect(message.isEdited).toBe(true);
     expect(message.ack).toBe(1);
   });
+
+  it("(f) avisos 3 e 4 juntos antes de o eco existir: termina em 4", async () => {
+    const id = newId();
+    const three = UpdateMessageAckService(id, 3, WAITS);
+    await sleep(20);
+    const four = UpdateMessageAckService(id, 4, WAITS);
+    await sleep(150);
+    expect(await Message.findByPk(id)).toBeNull();
+
+    await echo(id, 1);
+    await Promise.all([three, four]);
+
+    expect(await ackOf(id)).toBe(4);
+    expect(ackUpdates(id)).toEqual([4]);
+  });
+
+  it("(g) ordem vista em produção: eco 1, sender 2, 3, 4 e o sender 2 atrasado", async () => {
+    const id = newId();
+    await echo(id, 1);
+    await UpdateMessageAckService(id, 2, WAITS);
+    await UpdateMessageAckService(id, 3, WAITS);
+    await UpdateMessageAckService(id, 4, WAITS);
+    await sleep(300); // o 2 do celular da empresa chega bem depois
+    await UpdateMessageAckService(id, 2, WAITS);
+
+    expect(await ackOf(id)).toBe(4);
+    expect(ackUpdates(id)).toEqual([2, 3, 4]);
+  });
+
+  it("(h) mídia enviada: aviso antes do eco e eco sem status não rebaixam", async () => {
+    // verifyMediaMessage grava ack: msg.status (pode vir vazio) e baixa o
+    // arquivo antes, então o eco de mídia demora mais que o de texto
+    const media = (id: string, ack?: number) =>
+      CreateMessageService({
+        companyId: COMPANY_ID,
+        messageData: {
+          id,
+          ticketId: ticket.id,
+          body: "foto.jpg",
+          fromMe: true,
+          read: true,
+          mediaType: "image",
+          mediaUrl: "foto.jpg",
+          ack
+        }
+      });
+
+    const lateId = newId();
+    const ack = UpdateMessageAckService(lateId, 3, WAITS);
+    await sleep(350); // três buscas sem achar
+    await media(lateId, undefined);
+    await ack;
+    expect(await ackOf(lateId)).toBe(3);
+
+    const readId = newId();
+    await media(readId, 1);
+    await UpdateMessageAckService(readId, 4, WAITS);
+    await media(readId, 2);
+    expect(await ackOf(readId)).toBe(4);
+  });
+
+  it("(i) aviso de mensagem que nunca é gravada: desiste sem deixar resto", async () => {
+    const id = newId();
+    const findByPk = jest.spyOn(Message, "findByPk");
+    try {
+      await UpdateMessageAckService(id, 3, WAITS);
+      expect(findByPk).toHaveBeenCalledTimes(WAITS.length);
+    } finally {
+      findByPk.mockRestore();
+    }
+    expect(await Message.findByPk(id)).toBeNull();
+    expect(ackUpdates(id)).toEqual([]);
+
+    // nada ficou preso no mapa: o mesmo aviso depois volta a funcionar
+    await echo(id, 1);
+    await UpdateMessageAckService(id, 3, WAITS);
+    expect(await ackOf(id)).toBe(3);
+  });
 });
