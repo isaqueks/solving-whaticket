@@ -1,8 +1,12 @@
 // Chamado #106: o status (ack) de uma mensagem enviada só sobe e o aviso que
-// chega antes do eco não se perde. Roda contra o banco de verdade (jest põe
-// NODE_ENV=test, então o bootstrap lê .env.test, nunca o .env): sem DB_HOST
-// no ambiente o teste é pulado. Cria um contato e um ticket de ensaio e apaga
-// os dois no fim (as mensagens vão junto, ON DELETE CASCADE).
+// chega antes do eco não se perde. Roda contra um banco de verdade e por isso
+// só roda quando pedido: TEST_DB_WRITE=1, NODE_ENV=test (o jest só põe "test"
+// se NODE_ENV estiver vazio; com outro valor o bootstrap lê o .env, que
+// aponta para produção) e DB_HOST local. Fora disso é pulado. Cria um contato
+// e um ticket de ensaio e apaga os dois no fim (as mensagens vão junto).
+//   TEST_DB_WRITE=1 NODE_ENV=test DB_DIALECT=postgres DB_HOST=127.0.0.1 \
+//   DB_PORT=5433 DB_USER=whaticket DB_PASS=whaticket DB_NAME=whaticket \
+//   npx jest --coverage=false src/services/MessageServices/__tests__/UpdateMessageAckService.spec.ts
 const mockEmit = jest.fn();
 jest.mock("../../../libs/socket", () => {
   const io: any = {
@@ -19,7 +23,12 @@ import Ticket from "../../../models/Ticket";
 import CreateMessageService from "../CreateMessageService";
 import UpdateMessageAckService from "../UpdateMessageAckService";
 
-const describeDb = process.env.DB_HOST ? describe : describe.skip;
+const describeDb =
+  process.env.TEST_DB_WRITE === "1" &&
+  process.env.NODE_ENV === "test" &&
+  ["127.0.0.1", "localhost"].includes(process.env.DB_HOST || "")
+    ? describe
+    : describe.skip;
 
 // esperas curtas no lugar das de produção (2 s, 2 s, 3 s, 3 s, 5 s)
 const WAITS = [100, 100, 100, 100, 100];
