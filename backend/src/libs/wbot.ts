@@ -11,6 +11,7 @@ import makeWASocket, {
 
 import Whatsapp from "../models/Whatsapp";
 import { logger } from "../utils/logger";
+import keepRequestingOfflineBatches from "../services/WbotServices/OfflineCatchUp";
 import MAIN_LOGGER from "baileys/lib/Utils/logger";
 import authState from "../helpers/authState";
 import { Boom } from "@hapi/boom";
@@ -126,6 +127,9 @@ export const initWASocket = async (whatsapp: Whatsapp): Promise<Session> => {
           shouldIgnoreJid: jid => isJidBroadcast(jid),
         });
 
+        // pede o resto da fila acumulada do WhatsApp (o Baileys pede só o 1º lote)
+        const stopOfflineCatchUp = keepRequestingOfflineBatches(wsocket, name);
+
         wsocket.ev.on(
           "connection.update",
           async ({ connection, lastDisconnect, qr }) => {
@@ -135,6 +139,7 @@ export const initWASocket = async (whatsapp: Whatsapp): Promise<Session> => {
             );
 
             if (connection === "close") {
+              stopOfflineCatchUp();
               if ((lastDisconnect?.error as Boom)?.output?.statusCode === 403) {
                 await whatsapp.update({ status: "PENDING", session: "" });
                 await DeleteBaileysService(whatsapp.id);
